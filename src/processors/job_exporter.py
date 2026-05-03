@@ -24,7 +24,7 @@ class JobExporter:
                 "url": getattr(job, 'url', ''),
                 "source": getattr(job, 'source', ''),
                 "location": getattr(job, 'location', 'N/A'),
-                "description": getattr(job, 'description', '')[:500],
+                "description": (getattr(job, 'description', '') or '')[:500],
                 "relevance_score": getattr(job, 'relevance_score', 0),
                 "matched_keywords": getattr(job, 'matched_keywords', ''),
                 "categories": getattr(job, 'categories', []),

@@ -4,19 +4,18 @@ from loguru import logger
 from src.scrapers.playwright_scraper import PlaywrightScraper
 from src.scrapers.base_scraper import JobListing
 from config.settings import settings
-from datetime import datetime
 import asyncio
+import re
 
 
 class CareersScraper(PlaywrightScraper):
     ATS_PATTERNS = {
-        "workday": ["myworkdayjobs.com", "myworkday.com", "wd1.myworkday.com"],
+        "workday": ["myworkdayjobs.com", "myworkday.com", "wd1.myworkday.com", "wd3.myworkday.com", "wd5.myworkday.com"],
         "sap_successfactors": ["successfactors.com", "sfaplatform.com"],
         "oracle": ["oraclecloud.com", "taleo.net"],
         "greenhouse": "boards.greenhouse.io",
         "lever": "lever.co",
         "ashbyhq": "jobs.ashbyhq.com",
-        "bamboohr": "bamboohr.com/careers",
     }
 
     def __init__(self, headless: bool = True, proxy_url: str = None):
@@ -57,8 +56,10 @@ class CareersScraper(PlaywrightScraper):
                 jobs = await self._scrape_sap(page, company_name, url)
             elif ats_type == "greenhouse":
                 jobs = await self._scrape_greenhouse(page, company_name, url)
+            elif ats_type == "lever":
+                jobs = await self._scrape_lever(page, company_name, url)
             else:
-                jobs = await self._scrape_generic(page, company_name, url)
+                jobs = await self._scrape_custom_page(page, company_name, url)
 
             logger.info(f"Found {len(jobs)} jobs for {company_name}")
 
@@ -72,23 +73,48 @@ class CareersScraper(PlaywrightScraper):
     async def _scrape_workday(self, page: Page, company_name: str, url: str) -> list[JobListing]:
         jobs = []
         try:
-            job_items = await page.query_selector_all('a[data-automation-id="jobTitle"]')
+            await page.wait_for_selector('[data-automation-id="jobResults"]', timeout=10000)
+            await asyncio.sleep(2)
 
-            for item in job_items:
-                title = await item.inner_text()
-                href = await item.get_attribute("href")
-                location_el = await item.query_selector('[data-automation-id="location"]')
-                location = await location_el.inner_text() if location_el else "N/A"
+            job_links = await page.query_selector_all('a[href*="/job/"]')
+            seen_urls = set()
 
-                full_url = href if href.startswith("http") else url + href
+            for link in job_links:
+                try:
+                    href = await link.get_attribute("href") or ""
+                    if not href or href in seen_urls:
+                        continue
 
-                jobs.append(JobListing(
-                    title=title.strip(),
-                    company=company_name,
-                    url=full_url,
-                    source="official",
-                    location=location.strip(),
-                ))
+                    title = await link.inner_text()
+                    title = title.strip()
+
+                    if len(title) < 3 or len(title) > 150:
+                        continue
+
+                    full_url = href if href.startswith("http") else url.rstrip("/") + "/" + href.lstrip("/")
+                    seen_urls.add(full_url)
+
+                    location = "N/A"
+                    try:
+                        parent = await link.evaluate_handle("el => el.closest('li, [role=\"listitem\"], div')")
+                        if parent:
+                            loc_el = await parent.query_selector('[data-automation-id="locations"]')
+                            if loc_el:
+                                location = await loc_el.inner_text()
+                    except:
+                        pass
+
+                    jobs.append(JobListing(
+                        title=title,
+                        company=company_name,
+                        url=full_url,
+                        source="official",
+                        location=location.strip() if location else "N/A",
+                    ))
+                except Exception:
+                    continue
+
+            logger.info(f"Workday extracted {len(jobs)} job listings from {len(seen_urls)} unique URLs")
 
         except Exception as e:
             logger.warning(f"Workday scraping error: {e}")
@@ -126,14 +152,46 @@ class CareersScraper(PlaywrightScraper):
     async def _scrape_greenhouse(self, page: Page, company_name: str, url: str) -> list[JobListing]:
         jobs = []
         try:
-            job_links = await page.query_selector('a[href^="https://boards.greenhouse.io"]')
-            rows = await page.query_selector_all('.opening, tr[data-location]')
+            job_links = await page.query_selector_all('a.opening-link, a[href*="https://boards.greenhouse.io"]')
 
-            for row in rows:
-                link = await row.query_selector('a')
-                if link:
-                    title = await link.inner_text()
-                    href = await link.get_attribute("href")
+            for link in job_links:
+                title = await link.inner_text()
+                href = await link.get_attribute("href")
+                if title and href:
+                    jobs.append(JobListing(
+                        title=title.strip(),
+                        company=company_name,
+                        url=href,
+                        source="official",
+                    ))
+
+            if not jobs:
+                content = await page.content()
+                soup = BeautifulSoup(content, "lxml")
+                for section in soup.select('table tr, [class*="opening"]'):
+                    title_el = section.select_one('a')
+                    if title_el and title_el.get("href") and "greenhouse.io" in title_el.get("href", ""):
+                        jobs.append(JobListing(
+                            title=title_el.get_text(strip=True),
+                            company=company_name,
+                            url=title_el["href"],
+                            source="official",
+                        ))
+
+        except Exception as e:
+            logger.warning(f"Greenhouse scraping error: {e}")
+
+        return jobs
+
+    async def _scrape_lever(self, page: Page, company_name: str, url: str) -> list[JobListing]:
+        jobs = []
+        try:
+            job_links = await page.query_selector_all('a[href*="lever.co"]')
+
+            for link in job_links:
+                title = await link.inner_text()
+                href = await link.get_attribute("href")
+                if title and href:
                     jobs.append(JobListing(
                         title=title.strip(),
                         company=company_name,
@@ -142,81 +200,60 @@ class CareersScraper(PlaywrightScraper):
                     ))
 
         except Exception as e:
-            logger.warning(f"Greenhouse scraping error: {e}")
+            logger.warning(f"Lever scraping error: {e}")
 
         return jobs
 
-    async def _scrape_generic(self, page: Page, company_name: str, url: str) -> list[JobListing]:
+    async def _scrape_custom_page(self, page: Page, company_name: str, url: str) -> list[JobListing]:
         jobs = []
 
         try:
+            await asyncio.sleep(2)
+
             content = await page.content()
             soup = BeautifulSoup(content, "lxml")
 
-            title_selectors = [
-                "a.job-link", "a.career-title", "a.job-title",
-                ".job-listing h3 a", ".vacancy h2 a", "table.jobs a",
-                ".job-listings__item a", ".job-item__title a",
-                ".jobs-list-item a", "h3 a[href*='job']",
-                "a[href*='empleo']", "a[href*='trabajo']",
-                "a[href*='vacante']", "a[href*='posicion']",
+            job_links = soup.select(
+                'a.job-link, a.career-title, a.job-title, '
+                'a[href*="job"], a[href*="empleo"], a[href*="vacante"], '
+                'a[href*="posicion"], a[href*="career"]'
+            )
+
+            valid_jobs = []
+            job_url_patterns = [
+                r'/job[s]?/', r'/vacante[s]?/', r'/empleo[s]?/',
+                r'/posicion[es]?/', r'/oferta[s]?/', r'/career[s]?/',
+                r'-\d+\.html', r'-\d+\.aspx', r'jobId=',
             ]
 
-            found_links = []
-            for selector in title_selectors:
-                elements = soup.select(selector)
-                for el in elements:
-                    href = el.get("href", "")
-                    title = el.get_text(strip=True)
-                    if title and href and ("job" in href.lower() or "empleo" in href.lower() or "vacante" in href.lower() or "career" in href.lower() or len(title) > 5):
-                        full_url = href if href.startswith("http") else url + href
-                        found_links.append((title, full_url))
+            for link in job_links:
+                href = link.get("href", "")
+                title = link.get_text(strip=True)
 
-            seen = set()
-            for title, job_url in found_links:
-                if job_url not in seen:
-                    seen.add(job_url)
+                if len(title) < 5 or len(title) > 150:
+                    continue
 
+                if not any(re.search(p, href, re.IGNORECASE) for p in job_url_patterns):
+                    continue
+
+                full_url = href if href.startswith("http") else url + href
+                valid_jobs.append((title, full_url))
+
+            seen_urls = set()
+            for title, job_url in valid_jobs:
+                if job_url not in seen_urls:
+                    seen_urls.add(job_url)
                     jobs.append(JobListing(
-                        title=title.strip(),
+                        title=title,
                         company=company_name,
                         url=job_url,
                         source="official",
                     ))
 
             if not jobs:
-                logger.warning(f"No jobs found with standard selectors for {company_name}. Trying fallback...")
-                jobs = await self._fallback_scrape(page, company_name, url)
+                logger.info(f"No job listings found on {company_name} page. It may be a landing page without actual jobs.")
 
         except Exception as e:
-            logger.warning(f"Generic scraping error: {e}")
-
-        return jobs
-
-    async def _fallback_scrape(self, page: Page, company_name: str, url: str) -> list[JobListing]:
-        jobs = []
-        try:
-            content = await page.content()
-            soup = BeautifulSoup(content, "lxml")
-
-            all_links = soup.find_all("a", href=True)
-            job_keywords = ["job", "empleo", "vacante", "posicion", "career", "position", "careers", "trabaja"]
-
-            for link in all_links:
-                href = link.get("href", "").lower()
-                title = link.get_text(strip=True)
-
-                if any(kw in href for kw in job_keywords) and len(title) > 5:
-                    full_url = link["href"] if link["href"].startswith("http") else url + link["href"]
-
-                    jobs.append(JobListing(
-                        title=title.strip(),
-                        company=company_name,
-                        url=full_url,
-                        source="official",
-                    ))
-
-        except Exception as e:
-            logger.warning(f"Fallback scraping error: {e}")
+            logger.warning(f"Custom page scraping error: {e}")
 
         return jobs

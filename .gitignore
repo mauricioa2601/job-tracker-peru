@@ -25,8 +25,10 @@ build/
 # Data
 data/*.db
 data/*.sqlite
+data/*.json
 output/*.csv
 output/*.json
+output/*.txt
 *.log
 
 # OS
