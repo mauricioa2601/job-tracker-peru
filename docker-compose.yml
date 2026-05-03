@@ -1,0 +1,35 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: job_tracker
+      POSTGRES_USER: jobtracker
+      POSTGRES_PASSWORD: jobtracker123
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://jobtracker:jobtracker123@db:5432/job_tracker
+      DB_TYPE: postgresql
+      HEADLESS_BROWSER: "true"
+      SCRAPE_TIMEOUT: "30"
+      MAX_RETRIES: "3"
+      REQUEST_DELAY: "2.0"
+    depends_on:
+      - db
+      - redis
+    volumes:
+      - ./output:/app/output
+      - ./data:/app/data
+
+volumes:
+  postgres_data:
