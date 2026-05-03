@@ -32,3 +32,4 @@ pytest-asyncio>=0.23.2
 loguru>=0.7.2
 pyyaml>=6.0.1
 tqdm>=4.66.1
+schedule>=1.2.0

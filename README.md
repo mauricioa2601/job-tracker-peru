@@ -1,71 +1,84 @@
-# Job Tracker Perú 🇵🇪
+# Job Tracker Peru
 
-Sistema automatizado de rastreo de oportunidades laborales en tecnología y datos para 40 empresas líderes de Perú.
+Sistema automatizado de rastreo de oportunidades laborales en tecnologia y datos para 40 empresas lideres de Peru (mineria, energia, industria, hidrocarburos, transporte).
 
-## Stack Tecnológico
+## Stack
 
-| Capa | Tecnología |
+| Capa | Tecnologia |
 |------|-----------|
 | **Python** | 3.12 |
-| **BD** | SQLite (dev) → PostgreSQL (prod) |
+| **BD** | SQLite (dev) / PostgreSQL (prod) |
 | **Scraping** | Playwright + BeautifulSoup + stealth |
-| **Deduplicación** | thefuzz + python-Levenshtein |
-| **Deploy** | Docker → AWS/GCP |
+| **Deduplicacion** | thefuzz + python-Levenshtein |
+| **Deploy** | Docker / AWS / GCP |
 
-## Estrategia de Scraping (sin servicios pagos)
+## Como funciona
 
-1. **Páginas Oficiales** (Prioridad 1) - Playwright scrapea directamente cada careers page
-2. **LinkedIn** (Prioridad 2) - Requiere login manual una vez (cookies)
-3. **Portales** (Prioridad 3) - Bumeran, Computrabajo, Indeed
+```
+[Scraping] --> [Filtro Tech] --> [Deduplicacion] --> [Categorizacion] --> [Export]
+   |               |                  |                    |                   |
+Careers         Keywords           Fuzzy               DE/BI/DS           JSON/CSV
+LinkedIn        scoring            matching             categorias         Summary
+Portales                                               por relevancia     SQLite
+```
 
-## Instalación
+## Instalacion
 
 ```bash
-# 1. Crear entorno virtual
-python3.12 -m venv venv
-source venv/bin/activate
+# 1. Clonar
+git clone https://github.com/mauricioa2601/job-tracker-peru.git
+cd job-tracker-peru
 
-# 2. Instalar dependencias
-pip install -r requirements.txt
+# 2. Instalar
+make install
+make setup
 
-# 3. Instalar navegadores Playwright
-playwright install
-
-# 4. Configurar variables
-cp .env.example .env
-
-# 5. Inicializar base de datos
-python scripts/init_db.py
+# 3. Ejecutar
+make run
 ```
 
 ## Uso
 
 ```bash
-# Ejecutar pipeline completo
-python main.py
+# Pipeline completo
+make run
 
-# Guardar cookies de LinkedIn (una sola vez)
-python src/scrapers/linkedin_login.py
+# Guardar cookies de LinkedIn (una vez)
+make linkedin-cookies
 
-# Verificar empresas
-python scripts/analyze_companies.py
+# Docker
+make docker-build
+make docker-run
+
+# Scheduling (lunes 9am)
+docker compose up -d scheduler
 ```
 
 ## Estructura
 
 ```
-├── config/             # Configuraciones y empresas
+├── main.py                     # Pipeline principal
+├── config/
+│   ├── companies.yaml          # 40 empresas
+│   └── settings.py             # Configuracion
 ├── src/
-│   ├── db/             # Modelos SQLAlchemy
-│   ├── scrapers/       # Playwright scrapers
-│   ├── processors/     # Filtrado + deduplicación
-│   └── utils/          # Utilidades (email, etc.)
-├── scripts/            # Scripts de inicialización
-├── output/             # Resultados JSON
-├── data/               # Base de datos SQLite
-├── main.py             # Pipeline principal
+│   ├── db/models.py            # Modelos SQLAlchemy
+│   ├── scrapers/               # Playwright scrapers
+│   │   ├── careers_scraper.py  # Paginas oficiales (Workday, SAP, custom)
+│   │   ├── linkedin_scraper.py # LinkedIn con cookies auth
+│   │   └── portal_scraper.py   # Bumeran, Computrabajo, Indeed
+│   ├── processors/
+│   │   ├── job_processor.py    # Filtro + dedup + categorizacion
+│   │   └── job_exporter.py     # JSON, CSV, summary
+│   └── utils/
+│       └── company_loader.py   # Carga de empresas
+├── scripts/
+│   ├── init_db.py              # Inicializar BD
+│   ├── scheduler.py            # Scheduling semanal
+│   └── linkedin_login.py       # Login manual LinkedIn
 ├── Dockerfile
-└── docker-compose.yml
+├── docker-compose.yml
+└── docs/deploy.md              # Guia de deploy
 ```
 
 ## Empresas con Careers Pages Verificadas
@@ -78,17 +91,18 @@ python scripts/analyze_companies.py
 | Primax | `primax.com.pe/trabaja-con-nosotros` | Custom |
 | Akzo Nobel | `akzonobel.com/en/careers` | Custom |
 
-## Resultados de Prueba (Fase 2)
+## Resultados de Prueba
 
-- **39 jobs** encontrados de carreras pages
-- Filtro de keywords: descarta roles no-tech automáticamente
-- Deduplicación fuzzy: unifica ofertas similares
+- **39 jobs** extraidos de 5 carreras pages
+- Filtro de keywords: descarta roles no-tech automaticamente
+- Scoring de relevancia: prioriza roles con mas keywords tech
+- Deduplicacion fuzzy: unifica ofertas similares priorizando fuente oficial
+- Export a JSON, CSV y summary
 
-## LinkedIn
+## Deploy
 
-LinkedIn requiere autenticación. Para habilitarlo:
-
-1. Ejecuta `python src/scrapers/linkedin_login.py`
-2. Inicia sesión en el navegador que se abre
-3. Presiona ENTER para guardar cookies
-4. Ejecuta `python main.py` normalmente
+Ver [docs/deploy.md](docs/deploy.md) para guias de deploy a:
+- AWS EC2 (~$32/mes)
+- AWS ECS Fargate (~$0.64/mes)
+- GCP Cloud Run (~$0.04/mes)
+- Railway (~$5/mes)
